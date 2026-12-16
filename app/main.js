@@ -21,7 +21,7 @@ import fetch from 'node-fetch';
 import SmartCrop from './utils/smartcrop.js';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
-import { selectImageForDate, selectWorkdayImageForDate } from './utils/imageSelector.js';
+import { parsePauses, selectImageForDate, selectWorkdayImageForDate } from './utils/imageSelector.js';
 import { fetchAlbumAssets } from './utils/immichAlbum.js';
 
 const IMMICH_API_KEY = process.env.IMMICH_API_KEY;
@@ -41,6 +41,8 @@ function readOptionalDateEnv(name) {
 // WORKDAYS_ONLY_SINCE, replaying weekend images since WEEKEND_CATCHUP_FROM first.
 const WORKDAYS_ONLY_SINCE = readOptionalDateEnv('WORKDAYS_ONLY_SINCE');
 const WEEKEND_CATCHUP_FROM = readOptionalDateEnv('WEEKEND_CATCHUP_FROM') || WORKDAYS_ONLY_SINCE;
+// Comma-separated YYYY-MM-DD..YYYY-MM-DD ranges treated like weekends (e.g. holidays).
+const WORKDAY_PAUSES = parsePauses(process.env.WORKDAY_PAUSES);
 
 const PORT = process.env.PORT || 3000;
 
@@ -247,7 +249,7 @@ async function getSeededAssetIdFromAlbum(albumId, seedStr) {
   }
 
   const chosen = WORKDAYS_ONLY_SINCE
-    ? selectWorkdayImageForDate(assets, seedStr, { since: WORKDAYS_ONLY_SINCE, catchUpFrom: WEEKEND_CATCHUP_FROM })
+    ? selectWorkdayImageForDate(assets, seedStr, { since: WORKDAYS_ONLY_SINCE, catchUpFrom: WEEKEND_CATCHUP_FROM, pauses: WORKDAY_PAUSES })
     : selectImageForDate(assets, seedStr);
   if (!chosen) {
     throw new Error(`Album has no assets available on ${seedStr}`);

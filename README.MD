@@ -26,6 +26,7 @@ A minimal Node.js Express server that fetches a random image from an Immich albu
   - `APP_ACCESS_TOKEN` (optional) – if set, requests must include `token=...` matching this value
   - `WORKDAYS_ONLY_SINCE` (optional, `YYYY-MM-DD`) – from this date on, new images are only shown on workdays (Mon–Fri); Saturday and Sunday repeat Friday's image. Used by [teamsbg-by-vincent](https://github.com/mahn-ke/teamsbg-by-vincent).
   - `WEEKEND_CATCHUP_FROM` (optional, `YYYY-MM-DD`, requires `WORKDAYS_ONLY_SINCE`) – the weekend images assigned between this date and `WORKDAYS_ONLY_SINCE` are replayed first, one per workday. After that the schedule continues where it stood on `WORKDAYS_ONLY_SINCE` and advances on workdays only, until it reaches a cumulative full shuffle; from then on the real date is used again.
+  - `WORKDAY_PAUSES` (optional, requires `WORKDAYS_ONLY_SINCE`) – comma-separated inclusive date ranges such as `2026-12-17..2027-01-03`. Pause days are treated like weekends: they repeat the image of the last workday before the pause, and the schedule continues after the pause with the image the first pause day would have shown. Once the schedule has switched back to the real date, pause days are skipped like weekends instead of shifting it.
 
 ### API Key Permissions
 

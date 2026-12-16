@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAvailableImages, selectImageForDate, selectWorkdayImageForDate } from '../utils/imageSelector.js';
+import { getAvailableImages, parsePauses, selectImageForDate, selectWorkdayImageForDate } from '../utils/imageSelector.js';
 
 function image(id, fileCreatedAt) {
   return { id, fileCreatedAt };
@@ -341,4 +341,40 @@ test('uploads after the switch appear the next workday and do not change earlier
   assert.deepEqual(workdays.slice(0, 40).map((date) => selectWorkday(images, date)), before);
   assert.equal(selectWorkday(images, '2025-04-03'), selectImageForDate(images, '2025-04-03').id);
   assert.ok(new Date(selectWorkdayImageForDate(images, '2025-04-03', workdayConfig).fileCreatedAt) <= new Date('2025-04-03'));
+});
+
+const daysBetweenInclusive = (start, end) => (Date.parse(end) - Date.parse(start)) / DAY + 1;
+
+test('pause days repeat the last workday image and shift later workdays', () => {
+  // Wed 2025-01-29 .. Tue 2025-02-04 lies within the catch-up; Fri 2025-02-07 ..
+  // Sun 2025-02-09 within the virtual timeline after it (before the switch to
+  // real dates, after which pause days are skipped like weekends, not shifted).
+  for (const [pauseStart, pauseEnd] of [['2025-01-29', '2025-02-04'], ['2025-02-07', '2025-02-09']]) {
+    const config = { ...workdayConfig, pauses: parsePauses(`${pauseStart}..${pauseEnd}`) };
+    const lastBefore = day(pauseStart, -1);
+    const pauseDays = daysFrom(pauseStart, daysBetweenInclusive(pauseStart, pauseEnd));
+
+    for (const date of [...daysFrom('2025-01-27', 30)].filter((date) => date < pauseStart)) {
+      assert.equal(selectWorkday(workdayAlbum, date, config), selectWorkday(workdayAlbum, date));
+    }
+    for (const date of pauseDays) {
+      assert.equal(selectWorkday(workdayAlbum, date, config), selectWorkday(workdayAlbum, lastBefore));
+    }
+    const pausedWorkdays = pauseDays.filter((date) => !isWeekendDay(date));
+    const resumed = workdaysFrom(day(pauseEnd, 1), 4);
+    assert.deepEqual(
+      resumed.map((date) => selectWorkday(workdayAlbum, date, config)),
+      [...pausedWorkdays, ...resumed].slice(0, 4).map((date) => selectWorkday(workdayAlbum, date))
+    );
+  }
+});
+
+test('parsePauses accepts comma-separated ranges and rejects invalid ones', () => {
+  assert.deepEqual(parsePauses(''), []);
+  assert.deepEqual(parsePauses('2026-12-17..2027-01-03, 2027-04-01..2027-04-01'), [
+    { startMs: Date.parse('2026-12-17'), endMs: Date.parse('2027-01-03') },
+    { startMs: Date.parse('2027-04-01'), endMs: Date.parse('2027-04-01') }
+  ]);
+  assert.throws(() => parsePauses('2027-01-03..2026-12-17'));
+  assert.throws(() => parsePauses('2026-12-17'));
 });

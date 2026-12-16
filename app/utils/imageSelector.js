@@ -209,10 +209,10 @@ export function selectImageForDate(allImages, requestDate) {
 }
 
 // --- Workday-only mode (opt-in, see README) ---------------------------------
-// Weekends show Friday's image. Weekend images assigned between `catchUpFrom`
+// Weekends and pause days show the last workday's image. Weekend images assigned between `catchUpFrom`
 // and `since` (which nobody saw) are replayed first, one per workday. After
 // that the schedule resumes where it stood on `since` and advances only on
-// workdays ("virtual date") until it reaches a cumulative full-shuffle phase;
+// workdays ("virtual date"; pause days do not count) until it reaches a cumulative full-shuffle phase;
 // from then on the real date is used again.
 // TODO: Once the switch back to the real date has happened, remove the
 // catch-up queue and the virtual timeline and keep only the weekend → Friday
@@ -235,20 +235,50 @@ function isWeekend(dayMs) {
   return weekday === 0 || weekday === 6;
 }
 
-function previousFridayMs(dayMs) {
-  const weekday = new Date(dayMs).getUTCDay();
-  return dayMs - ((weekday + 2) % 7) * DAY_MS;
+// Pauses are inclusive [startMs, endMs] day ranges during which, like on
+// weekends, the image does not advance.
+function isPaused(dayMs, pauses) {
+  return pauses.some(({ startMs, endMs }) => dayMs >= startMs && dayMs <= endMs);
 }
 
-// Number of Mon–Fri days in [startMs, endMs).
-function countWorkdays(startMs, endMs) {
+function isWorkday(dayMs, pauses) {
+  return !isWeekend(dayMs) && !isPaused(dayMs, pauses);
+}
+
+// Latest workday on or before `dayMs`.
+function previousWorkdayMs(dayMs, pauses) {
+  let resultMs = dayMs;
+  while (!isWorkday(resultMs, pauses)) resultMs -= DAY_MS;
+  return resultMs;
+}
+
+// Number of Mon–Fri days in [startMs, endMs) that are not paused.
+function countWorkdays(startMs, endMs, pauses = []) {
   if (endMs <= startMs) return 0;
   const days = Math.round((endMs - startMs) / DAY_MS);
   let count = Math.floor(days / 7) * 5;
   for (let index = Math.floor(days / 7) * 7; index < days; index += 1) {
     if (!isWeekend(startMs + index * DAY_MS)) count += 1;
   }
+  for (const pause of pauses) {
+    for (let dayMs = Math.max(pause.startMs, startMs); dayMs <= Math.min(pause.endMs, endMs - DAY_MS); dayMs += DAY_MS) {
+      if (!isWeekend(dayMs)) count -= 1;
+    }
+  }
   return count;
+}
+
+export function parsePauses(value) {
+  if (!value?.trim()) return [];
+  return value.split(',').map((range) => {
+    const match = /^\s*(\d{4}-\d{2}-\d{2})\s*\.\.\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(range);
+    const startMs = match && Date.parse(match[1]);
+    const endMs = match && Date.parse(match[2]);
+    if (!match || Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+      throw new Error(`Invalid pause "${range.trim()}", expected YYYY-MM-DD..YYYY-MM-DD`);
+    }
+    return { startMs, endMs };
+  });
 }
 
 function imagesSignature(images) {
@@ -258,8 +288,9 @@ function imagesSignature(images) {
     .join('|');
 }
 
-function getWorkdayCache(allImages, sinceMs, catchUpFromMs) {
-  const key = `${sinceMs}:${catchUpFromMs}:${imagesSignature(allImages)}`;
+function getWorkdayCache(allImages, sinceMs, catchUpFromMs, pauses) {
+  const pausesKey = pauses.map(({ startMs, endMs }) => `${startMs}-${endMs}`).join(',');
+  const key = `${sinceMs}:${catchUpFromMs}:${pausesKey}:${imagesSignature(allImages)}`;
   let cache = workdayCaches.get(key);
   if (cache) return cache;
 
@@ -277,13 +308,13 @@ function getWorkdayCache(allImages, sinceMs, catchUpFromMs) {
 
     let baseDayMs = createdDayMs;
     let timeOfDayMs = instantMs - createdDayMs;
-    if (isWeekend(createdDayMs)) {
-      baseDayMs = previousFridayMs(createdDayMs);
+    if (!isWorkday(createdDayMs, pauses)) {
+      baseDayMs = previousWorkdayMs(createdDayMs, pauses);
       timeOfDayMs = END_OF_DAY_MS;
       if (baseDayMs < sinceMs) return baseDayMs + timeOfDayMs;
     }
 
-    const workdayIndex = countWorkdays(sinceMs, baseDayMs);
+    const workdayIndex = countWorkdays(sinceMs, baseDayMs, pauses);
     if (workdayIndex < catchUpLength) return sinceMs - DAY_MS + END_OF_DAY_MS;
     return sinceMs + (workdayIndex - catchUpLength) * DAY_MS + timeOfDayMs;
   };
@@ -320,17 +351,17 @@ function hasSwitchedToRealDate(sinceMs, cache, workdayIndex) {
   return false;
 }
 
-export function selectWorkdayImageForDate(allImages, requestDate, { since, catchUpFrom = since }) {
+export function selectWorkdayImageForDate(allImages, requestDate, { since, catchUpFrom = since, pauses = [] }) {
   const sinceMs = Date.parse(since);
   const catchUpFromMs = Date.parse(catchUpFrom);
   let requestedDayMs = dayStartMs(requestDate);
 
   if (requestedDayMs < sinceMs) return selectImageForDate(allImages, msToDateString(requestedDayMs));
-  if (isWeekend(requestedDayMs)) requestedDayMs = previousFridayMs(requestedDayMs);
+  requestedDayMs = previousWorkdayMs(requestedDayMs, pauses);
   if (requestedDayMs < sinceMs) return selectImageForDate(allImages, msToDateString(requestedDayMs));
 
-  const cache = getWorkdayCache(allImages, sinceMs, catchUpFromMs);
-  const workdayIndex = countWorkdays(sinceMs, requestedDayMs);
+  const cache = getWorkdayCache(allImages, sinceMs, catchUpFromMs, pauses);
+  const workdayIndex = countWorkdays(sinceMs, requestedDayMs, pauses);
   if (workdayIndex < cache.catchUpLength) return cache.queue[workdayIndex];
 
   if (hasSwitchedToRealDate(sinceMs, cache, workdayIndex)) {
