@@ -22,13 +22,16 @@ function daysBetween(startDate, endDate) {
   return Math.floor((Date.parse(endDate) - Date.parse(startDate)) / millisecondsPerDay);
 }
 
+// Sorts by each item's seeded hash. Every hash is computed once (the
+// comparator used to hash both sides of every comparison); same order.
 function orderBySeed(items, seed, getKey = (item) => item.id) {
-  return [...items].sort((first, second) => {
-    const firstKey = getKey(first);
-    const secondKey = getKey(second);
-    return seededHash(`${seed}:${firstKey}`).localeCompare(seededHash(`${seed}:${secondKey}`)) ||
-      String(firstKey).localeCompare(String(secondKey));
-  });
+  return items
+    .map((item) => {
+      const key = getKey(item);
+      return { item, key: String(key), hash: seededHash(`${seed}:${key}`) };
+    })
+    .sort((first, second) => first.hash.localeCompare(second.hash) || first.key.localeCompare(second.key))
+    .map(({ item }) => item);
 }
 
 function hasSourceOrderRun(images, sourceRanks) {
@@ -77,7 +80,22 @@ function canCompleteGroupOrder(remaining, nextGroup, nextRunLength, maxRunLength
   return true;
 }
 
+// The cumulative order only depends on the seed and the batches, which stay
+// the same for a whole cycle: compute it once per cycle, not once per day.
+const cumulativeCache = new Map();
+const CUMULATIVE_CACHE_SIZE = 64;
+
 function shuffleCumulative(batches, seed) {
+  const key = `${seed}#${batches.map((batch) => `${batch.createdDate}:${batch.images.map((image) => image.id).join(',')}`).join(';')}`;
+  const cached = cumulativeCache.get(key);
+  if (cached) return cached;
+  const result = computeCumulative(batches, seed);
+  if (cumulativeCache.size >= CUMULATIVE_CACHE_SIZE) cumulativeCache.delete(cumulativeCache.keys().next().value);
+  cumulativeCache.set(key, result);
+  return result;
+}
+
+function computeCumulative(batches, seed) {
   const shuffledByBatch = new Map(batches.map((batch) => [
     batch.createdDate,
     shuffleIntroduction(batch.images, `${seed}:images:${batch.createdDate}`)
@@ -93,13 +111,12 @@ function shuffleCumulative(batches, seed) {
   let previousRunLength = 0;
 
   while (result.length < totalImages) {
-    const candidates = [...remaining.keys()]
-      .filter((group) => remaining.get(group) > 0 &&
-        (group !== previousGroup || previousRunLength < maxRunLength))
-      .sort((first, second) =>
-        seededHash(`${seed}:groups:${result.length}:${first}`).localeCompare(
-          seededHash(`${seed}:groups:${result.length}:${second}`)
-        ) || first.localeCompare(second));
+    const candidates = orderBySeed(
+      [...remaining.keys()].filter((group) => remaining.get(group) > 0 &&
+        (group !== previousGroup || previousRunLength < maxRunLength)),
+      `${seed}:groups:${result.length}`,
+      (group) => group
+    );
 
     let selectedGroup;
     let selectedRunLength;

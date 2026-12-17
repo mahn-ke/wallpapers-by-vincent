@@ -11,7 +11,9 @@ const state = {
   dragging: false,
   selecting: false, // a mousedown on the calendar awaits its mouseup
   previewTimer: null,
-  requestId: 0
+  requestId: 0,
+  // Saved schedules by grid range ("from|to"); cleared whenever rules change
+  schedules: new Map()
 };
 
 const addDays = (date, days) => new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
@@ -40,8 +42,8 @@ async function api(path, options = {}) {
   return data;
 }
 
-function gridRange() {
-  const first = state.month;
+function gridRange(month = state.month) {
+  const first = month;
   const start = addDays(first, -((weekday(first) + 6) % 7));
   return { from: start, to: addDays(start, 41) };
 }
@@ -155,6 +157,7 @@ function renderCalendar() {
     if (!day.date.startsWith(month)) cell.classList.add('other-month');
     if (day.date === state.today) cell.classList.add('today');
     if (day.date < state.today) cell.classList.add('past');
+    if (day.kind === 'loading') cell.classList.add('loading');
     if (day.kind === 'break') cell.classList.add('break');
     if (day.changed) cell.classList.add('changed');
     if (inSelection(day.date)) cell.classList.add('selected');
@@ -165,7 +168,9 @@ function renderCalendar() {
       image.alt = '';
       image.loading = 'lazy';
       image.decoding = 'async';
-      image.src = `/admin/api/assets/${encodeURIComponent(day.assetId)}/image?size=thumbnail`;
+      image.addEventListener('load', () => image.classList.add('loaded'), { once: true });
+      image.src = thumbnailUrl(day.assetId);
+      if (image.complete) image.classList.add('loaded');
       cell.append(image);
       // Double-click opens the day's image in a larger preview
       cell.addEventListener('dblclick', () => window.open(`/admin/api/assets/${encodeURIComponent(day.assetId)}/image?size=preview`, '_blank', 'noreferrer'));
@@ -204,24 +209,66 @@ function readForm() {
   };
 }
 
+const thumbnailUrl = (assetId) => `/admin/api/assets/${encodeURIComponent(assetId)}/image?size=thumbnail`;
+
+// Day numbers without images, shown at once while the schedule loads
+function placeholderDays(from, to) {
+  const days = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) days.push({ date, kind: 'loading' });
+  return days;
+}
+
+function fetchSchedule({ from, to }) {
+  const key = `${from}|${to}`;
+  if (!state.schedules.has(key)) {
+    const request = api(`/schedule?from=${from}&to=${to}`).then(({ days }) => days);
+    // A failed request is not kept, so the next visit asks again
+    request.catch(() => state.schedules.delete(key));
+    state.schedules.set(key, request);
+  }
+  return state.schedules.get(key);
+}
+
+// Loads the months before and after the shown one, with their thumbnails,
+// so switching months is usually instant
+function prefetchAround(month) {
+  for (const delta of [1, -1]) {
+    fetchSchedule(gridRange(shiftMonth(month, delta)))
+      .then((days) => {
+        for (const day of days) {
+          if (day.assetId) new Image().src = thumbnailUrl(day.assetId);
+        }
+      })
+      .catch(() => {});
+  }
+}
+
 async function loadSchedule() {
   const id = ++state.requestId;
-  const { from, to } = gridRange();
+  const range = gridRange();
+  const { from, to } = range;
+  const editing = !$('#editor').hidden;
+  const draft = editing ? readForm() : null;
+  const previewing = Boolean(draft && draft.startDate && (draft.kind === 'range' ? draft.endDate : draft.weekdays.length));
+  // Another month: show its days right away instead of the old month
+  if (!state.days.length || state.days[0].date !== from || state.days.at(-1).date !== to) {
+    state.days = placeholderDays(from, to);
+    renderCalendar();
+  }
   setStatus('Loading…');
   try {
-    const editing = !$('#editor').hidden;
-    const draft = editing ? readForm() : null;
     let days;
-    if (draft && draft.startDate && (draft.kind === 'range' ? draft.endDate : draft.weekdays.length)) {
+    if (previewing) {
       ({ days } = await api('/schedule/preview', { method: 'POST', body: { from, to, draft } }));
       $('#form-error').textContent = '';
     } else {
-      ({ days } = await api(`/schedule?from=${from}&to=${to}`));
+      days = await fetchSchedule(range);
     }
     if (id !== state.requestId) return;
     state.days = days;
     renderCalendar();
     setStatus('');
+    if (!previewing) prefetchAround(state.month);
   } catch (error) {
     if (id !== state.requestId) return;
     if (!$('#editor').hidden) $('#form-error').textContent = error.message;
@@ -242,6 +289,7 @@ async function loadState() {
 async function mutate(action) {
   try {
     await action();
+    state.schedules.clear();
     await loadState();
     await loadSchedule();
   } catch (error) {
