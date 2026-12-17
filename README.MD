@@ -35,7 +35,7 @@ A minimal Node.js Express server that fetches a random image from an Immich albu
 `/admin` signs in through Keycloak (accounts with the admin role only; it does not use the token). It shows:
 
 - **Client URLs**: the presets with the access token, ready to copy.
-- **Calendar**: every day of a month with the original of the image it gets, cropped by CSS (no server-side processing; HEIC/RAW fall back to Immich's preview), plus why: a break, a replayed image or a shifted date.
+- **Calendar**: every day of a month with the image it gets, as the thumbnail Immich has generated already (a few KB, cropped by CSS; double-click a day for Immich's larger preview), plus why: a break, a replayed image or a shifted date.
 - **Breaks**: rules stored in the database. Select days in the calendar to create one (a date range, or weekdays every week); the calendar previews the effect before saving.
 
 How breaks work:

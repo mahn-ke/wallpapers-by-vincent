@@ -10,9 +10,9 @@ const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'publ
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RANGE_DAYS = 62;
 const ALBUM_CACHE_MS = 60 * 1000;
-// Originals browsers can show; anything else (HEIC, RAW) falls back to the
-// preview Immich has generated already.
-const BROWSER_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+// Sizes Immich generates for every asset anyway: thumbnail (WebP, ~250 px)
+// for the calendar cells, preview (JPEG, ~1440 px) for a single day.
+const IMAGE_SIZES = new Set(['thumbnail', 'preview']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function berlinToday(now = new Date()) {
@@ -170,15 +170,13 @@ export function createAdminRouter({ auth, store, loadAssets, fetchImpl = fetch, 
     res.status(204).end();
   }));
 
-  // The unprocessed original (or Immich's ready-made preview for formats a
-  // browser cannot show); the calendar crops it with CSS.
-  router.get('/api/assets/:id/original', handle(async (req, res) => {
+  // One of Immich's ready-made sizes, passed through unchanged; the calendar
+  // crops it with CSS. Originals are far too large for a month view.
+  router.get('/api/assets/:id/image', handle(async (req, res) => {
+    const size = IMAGE_SIZES.has(req.query.size) ? req.query.size : 'thumbnail';
     const asset = (await assets()).find((candidate) => candidate.id === req.params.id);
     if (!asset) return res.status(404).json({ error: 'Not in the album.' });
-    const original = BROWSER_IMAGE_TYPES.has(String(asset.originalMimeType || '').toLowerCase());
-    const target = original
-      ? `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}/original`
-      : `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}/thumbnail?size=preview`;
+    const target = `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}/thumbnail?size=${size}`;
     const upstream = await fetchImpl(target, { headers: { 'x-api-key': immichApiKey } });
     if (!upstream.ok || !upstream.body) {
       const error = new Error(`Immich answered ${upstream.status}`);

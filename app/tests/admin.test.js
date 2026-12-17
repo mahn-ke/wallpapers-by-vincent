@@ -197,20 +197,22 @@ test('ruleLocks only allows changes from today on', () => {
   assert.equal(ruleLocks({ startDate: '2026-01-01', endDate: '2026-02-01', effectiveDate: '2026-01-01' }, today).endable, false);
 });
 
-test('originals are proxied for album assets only, HEIC falls back to the preview', async (t) => {
+test('Immich thumbnails and previews are proxied for album assets only', async (t) => {
   const env = await setup();
   t.after(env.close);
   const { cookie } = await env.signIn(admin);
-  const ok = await fetch(`${env.base}/admin/api/assets/asset-3/original`, { headers: { Cookie: cookie } });
+  const ok = await fetch(`${env.base}/admin/api/assets/asset-3/image?size=thumbnail`, { headers: { Cookie: cookie } });
   assert.equal(ok.status, 200);
   assert.equal(await ok.text(), 'IMAGE');
   assert.match(ok.headers.get('cache-control'), /immutable/);
-  await fetch(`${env.base}/admin/api/assets/asset-0/original`, { headers: { Cookie: cookie } });
+  await fetch(`${env.base}/admin/api/assets/asset-0/image?size=preview`, { headers: { Cookie: cookie } });
+  await fetch(`${env.base}/admin/api/assets/asset-1/image?size=original`, { headers: { Cookie: cookie } });
   assert.deepEqual(env.immichCalls, [
-    'https://immich.test/api/assets/asset-3/original',
-    'https://immich.test/api/assets/asset-0/thumbnail?size=preview'
+    'https://immich.test/api/assets/asset-3/thumbnail?size=thumbnail',
+    'https://immich.test/api/assets/asset-0/thumbnail?size=preview',
+    'https://immich.test/api/assets/asset-1/thumbnail?size=thumbnail'
   ]);
-  assert.equal((await fetch(`${env.base}/admin/api/assets/elsewhere/original`, { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await fetch(`${env.base}/admin/api/assets/elsewhere/image`, { headers: { Cookie: cookie } })).status, 404);
 });
 
 test('sign-out ends the session', async (t) => {

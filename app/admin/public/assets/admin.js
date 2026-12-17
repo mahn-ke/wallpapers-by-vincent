@@ -165,8 +165,10 @@ function renderCalendar() {
       image.alt = '';
       image.loading = 'lazy';
       image.decoding = 'async';
-      image.src = `/admin/api/assets/${encodeURIComponent(day.assetId)}/original`;
+      image.src = `/admin/api/assets/${encodeURIComponent(day.assetId)}/image?size=thumbnail`;
       cell.append(image);
+      // Double-click opens the day's image in a larger preview
+      cell.addEventListener('dblclick', () => window.open(`/admin/api/assets/${encodeURIComponent(day.assetId)}/image?size=preview`, '_blank', 'noreferrer'));
     }
 
     const label = document.createElement('div');
