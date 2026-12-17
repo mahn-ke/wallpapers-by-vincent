@@ -3,14 +3,14 @@ import { seededHash } from './seededRandom.js';
 const INTRO_SHUFFLE_SEED_VERSION = 76;
 
 export function getAvailableImages(allImages, requestDate) {
-  const cutoffDate = new Date(requestDate);
+  const cutoffMs = new Date(requestDate).getTime();
 
+  // Each upload time is parsed once instead of in every comparison
   return allImages
-    .filter((image) => new Date(image.fileCreatedAt) <= cutoffDate)
-    .sort((first, second) => {
-      const dateDifference = new Date(first.fileCreatedAt) - new Date(second.fileCreatedAt);
-      return dateDifference || first.id.localeCompare(second.id);
-    });
+    .map((image) => ({ image, createdMs: new Date(image.fileCreatedAt).getTime() }))
+    .filter(({ createdMs }) => createdMs <= cutoffMs)
+    .sort((first, second) => (first.createdMs - second.createdMs) || first.image.id.localeCompare(second.image.id))
+    .map(({ image }) => image);
 }
 
 function dateString(date) {
@@ -197,12 +197,28 @@ function getBatches(images) {
   return schedule;
 }
 
+// The phases only change when images are added, not from day to day: they
+// are kept per set of available images (ids and upload times).
+const batchesCache = new Map();
+const BATCHES_CACHE_SIZE = 32;
+
+function getCachedBatches(availableImages) {
+  const key = availableImages.map((image) => `${image.id}@${image.fileCreatedAt}`).join('|');
+  let schedule = batchesCache.get(key);
+  if (!schedule) {
+    schedule = getBatches(availableImages);
+    if (batchesCache.size >= BATCHES_CACHE_SIZE) batchesCache.delete(batchesCache.keys().next().value);
+    batchesCache.set(key, schedule);
+  }
+  return schedule;
+}
+
 export function getActivePhase(allImages, requestDate) {
   const availableImages = getAvailableImages(allImages, requestDate);
   if (availableImages.length === 0) return null;
 
   const requestedDate = dateString(requestDate);
-  const activePhase = getBatches(availableImages).findLast((batch) => batch.startDate <= requestedDate);
+  const activePhase = getCachedBatches(availableImages).findLast((batch) => batch.startDate <= requestedDate);
   return { activePhase, requestedDate };
 }
 
