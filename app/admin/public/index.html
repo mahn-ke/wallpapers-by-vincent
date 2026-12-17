@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wallpaper schedule</title>
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+  <script type="module" src="/admin/assets/admin.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Wallpaper schedule</h1>
+    <span class="host" id="host"></span>
+    <span class="spacer"></span>
+    <span id="user"></span>
+    <button type="button" id="logout" class="secondary">Sign out</button>
+  </header>
+
+  <main>
+    <section class="panel" aria-labelledby="urls-title">
+      <h2 id="urls-title">Client URLs</h2>
+      <p class="hint">These include the access token. Don't share them.</p>
+      <ul id="urls" class="urls"></ul>
+    </section>
+
+    <section class="calendar-wrap" aria-labelledby="month-title">
+      <div class="calendar-head">
+        <button type="button" id="prev" class="secondary" aria-label="Previous month">‹</button>
+        <h2 id="month-title"></h2>
+        <button type="button" id="next" class="secondary" aria-label="Next month">›</button>
+        <button type="button" id="today" class="secondary">Today</button>
+        <span class="spacer"></span>
+        <span class="hint">Drag across days (or click, then shift-click) to add a break.</span>
+      </div>
+      <div class="weekdays" aria-hidden="true">
+        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+      </div>
+      <div id="calendar" class="calendar" role="grid"></div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <section class="panel" id="editor" hidden aria-labelledby="editor-title">
+      <h2 id="editor-title">New break</h2>
+      <form id="rule-form">
+        <label>Label <input name="label" maxlength="80" placeholder="e.g. Easter" required></label>
+        <fieldset>
+          <legend>Repeats</legend>
+          <label class="inline"><input type="radio" name="kind" value="range" checked> Once (date range)</label>
+          <label class="inline"><input type="radio" name="kind" value="weekly"> Every week on</label>
+          <div id="weekdays" class="weekday-picks" hidden>
+            <label class="inline"><input type="checkbox" name="weekday" value="1"> Mon</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="2"> Tue</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="3"> Wed</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="4"> Thu</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="5"> Fri</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="6"> Sat</label>
+            <label class="inline"><input type="checkbox" name="weekday" value="0"> Sun</label>
+          </div>
+        </fieldset>
+        <div class="row">
+          <label>From <input type="date" name="startDate" required></label>
+          <label>Until <input type="date" name="endDate"> <span class="hint" id="end-hint">(empty = open-ended)</span></label>
+        </div>
+        <fieldset>
+          <legend>Past days that fall under this rule</legend>
+          <label class="choice"><input type="radio" name="mode" value="forward" checked>
+            <span><strong>From here</strong>: only days from today on change. Past days stay as they were and nothing is replayed.</span></label>
+          <label class="choice"><input type="radio" name="mode" value="retroactive">
+            <span><strong>Retroactively</strong>: images of past days covered by the rule count as unseen and are replayed first, starting today. Everything after shifts.</span></label>
+        </fieldset>
+        <p class="hint">The calendar shows a preview. Days whose image would change have a dashed outline.</p>
+        <p id="form-error" class="error" role="alert"></p>
+        <div class="row">
+          <button type="submit">Save break</button>
+          <button type="button" id="cancel" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="rules-title">
+      <h2 id="rules-title">Breaks</h2>
+      <table class="rules">
+        <thead><tr><th>Label</th><th>Days</th><th>Past days</th><th>In effect since</th><th></th></tr></thead>
+        <tbody id="rules"></tbody>
+      </table>
+      <p class="hint">Rules can only change days from today on. A rule that already changed past days can be ended, not deleted.</p>
+    </section>
+  </main>
+</body>
+</html>

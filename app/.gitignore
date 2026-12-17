@@ -137,3 +137,5 @@ dist
 # Vite logs files
 vite.config.ts.timestamp-*
 vite.config.js.timestamp-*
+# Local SQLite database (DATA_DIR default)
+data/

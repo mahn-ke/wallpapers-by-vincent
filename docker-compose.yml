@@ -8,6 +8,15 @@ services:
       - IMMICH_ALBUM_ID=${IMMICH_ALBUM_ID}
       - IMMICH_API_KEY=${IMMICH_API_KEY}
       - IMMICH_BASE_URL=${IMMICH_BASE_URL}
+      # Admin page /admin (break rules, calendar, client URLs): Keycloak client and repository
+      # secrets from mahn-ke/repos (modules/oauth_client); without them /admin answers 503.
+      - OAUTH_URL=${OAUTH_URL:-https://sso.by.vincent.mahn.ke/realms/sso.by.vincent.mahn.ke}
+      - OAUTH_CLIENT_ID=${OAUTH_CLIENT_ID:-}
+      - OAUTH_CLIENT_SECRET=${OAUTH_CLIENT_SECRET:-}
+      - APP_BASE_URL=https://wallpapers.by.vincent.mahn.ke
+      - DATA_DIR=/app/data
+      # Client URLs shown on /admin, imported once on the first start (no token; added at runtime)
+      - 'URL_PRESETS=[{"label":"16:9 (curl, several times a day)","query":"height=9&width=16&darken=60&border=0.1&topOffset=0.25"},{"label":"Phone, cover screen (nightly)","query":"width=1008&height=2244&date=2026-01-01&darken=25"},{"label":"Phone, inner screen (nightly)","query":"width=2016&height=2244&date=2026-01-01&darken=25"}]'
     ports:
       - "3010:3000"
     healthcheck:
@@ -15,3 +24,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+    volumes:
+      - data:/app/data
+
+volumes:
+  data:

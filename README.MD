@@ -24,9 +24,28 @@ A minimal Node.js Express server that fetches a random image from an Immich albu
   - `IMMICH_API_KEY` – Immich API key
   - `IMMICH_ALBUM_ID` – Album ID to sample from
   - `APP_ACCESS_TOKEN` (optional) – if set, requests must include `token=...` matching this value
-  - `WORKDAYS_ONLY_SINCE` (optional, `YYYY-MM-DD`) – from this date on, new images are only shown on workdays (Mon–Fri); Saturday and Sunday repeat Friday's image. Used by [teamsbg-by-vincent](https://github.com/mahn-ke/teamsbg-by-vincent).
-  - `WEEKEND_CATCHUP_FROM` (optional, `YYYY-MM-DD`, requires `WORKDAYS_ONLY_SINCE`) – the weekend images assigned between this date and `WORKDAYS_ONLY_SINCE` are replayed first, one per workday. After that the schedule continues where it stood on `WORKDAYS_ONLY_SINCE` and advances on workdays only, until it reaches a cumulative full shuffle; from then on the real date is used again.
-  - `WORKDAY_PAUSES` (optional, requires `WORKDAYS_ONLY_SINCE`) – comma-separated inclusive date ranges such as `2026-12-17..2027-01-03`. Pause days are treated like weekends: they repeat the image of the last workday before the pause, and the schedule continues after the pause with the image the first pause day would have shown. Once the schedule has switched back to the real date, pause days are skipped like weekends instead of shifting it.
+  - `DATA_DIR` – where the SQLite database (break rules, URL presets, admin sessions) lives; a named volume in `docker-compose.yml`
+  - `OAUTH_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `APP_BASE_URL` – the admin page's Keycloak client (repository secrets from [mahn-ke/repos](https://github.com/mahn-ke/repos), `oauth_clients`). Without them `/admin` answers 503 and the images keep working.
+  - `ADMIN_ROLE_CLIENT` / `ADMIN_ROLE` (optional, default `realm-management` / `manage-users`) – the client role an account needs for `/admin`
+  - `URL_PRESETS` (optional, JSON `[{"label": "...", "query": "width=...&height=..."}]`, without token) – the client URLs listed on `/admin`, imported on the first start. A `date` parameter is replaced with today's date.
+  - `WORKDAYS_ONLY_SINCE`, `WEEKEND_CATCHUP_FROM`, `WORKDAY_PAUSES` (optional, legacy) – imported once as break rules on the first start with an empty database (see below), ignored afterwards.
+
+### Admin page and break rules
+
+`/admin` signs in through Keycloak (accounts with the admin role only; it does not use the token). It shows:
+
+- **Client URLs**: the presets with the access token, ready to copy.
+- **Calendar**: every day of a month with the original of the image it gets, cropped by CSS (no server-side processing; HEIC/RAW fall back to Immich's preview), plus why: a break, a replayed image or a shifted date.
+- **Breaks**: rules stored in the database. Select days in the calendar to create one (a date range, or weekdays every week); the calendar previews the effect before saving.
+
+How breaks work:
+
+- Without rules every day gets the next image of the album's schedule (the "real date").
+- A break day repeats the last workday's image. After a break the schedule continues on shifted ("virtual") dates, so no image is skipped, until the shifted schedule reaches a cumulative full shuffle; then it snaps back to the real date. A break during a full shuffle therefore skips those days' images, a break during the introduction of new uploads shifts them.
+- **From here** rules only affect days from their creation on. **Retroactive** rules also replay, starting on their creation day, the images of the past days they cover, as if nobody had seen them.
+- Days before today never change: a rule that already affected past days can only be ended, not deleted.
+
+The legacy configuration `WORKDAYS_ONLY_SINCE=2026-11-23`, `WEEKEND_CATCHUP_FROM=2025-12-16`, `WORKDAY_PAUSES=2026-12-17..2027-01-03` becomes a retroactive weekend rule (Saturday and Sunday from 2025-12-16, created 2026-11-23) and a "from here" holiday rule.
 
 ### API Key Permissions
 

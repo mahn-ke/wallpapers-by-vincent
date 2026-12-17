@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAvailableImages, parsePauses, selectImageForDate, selectWorkdayImageForDate } from '../utils/imageSelector.js';
+import { getAvailableImages, parsePauses, selectImageForDate } from '../utils/imageSelector.js';
+import { selectWorkdayImageForDate } from './legacy/workdaySelector.js';
 
 function image(id, fileCreatedAt) {
   return { id, fileCreatedAt };

@@ -2,8 +2,8 @@ function enforceToken(req, res, next) {
     const expected = process.env.APP_ACCESS_TOKEN;
     const provided = req.query?.token;
 
-    // if request path is /healthz, skip token check
-    if (req.path === '/healthz') {
+    // /healthz and the admin page (SSO, see admin/) do not use the token
+    if (req.path === '/healthz' || req.path === '/admin' || req.path.startsWith('/admin/')) {
         return next();
     }
 
@@ -21,7 +21,12 @@ import fetch from 'node-fetch';
 import SmartCrop from './utils/smartcrop.js';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
-import { parsePauses, selectImageForDate, selectWorkdayImageForDate } from './utils/imageSelector.js';
+import path from 'node:path';
+import { parsePauses } from './utils/imageSelector.js';
+import { rulesFromLegacyConfig, selectScheduledImage } from './utils/schedule.js';
+import { openStore } from './db.js';
+import { createAuth } from './admin/auth.js';
+import { createAdminRouter } from './admin/routes.js';
 import { fetchAlbumAssets } from './utils/immichAlbum.js';
 
 const IMMICH_API_KEY = process.env.IMMICH_API_KEY;
@@ -37,12 +42,25 @@ function readOptionalDateEnv(name) {
   return value;
 }
 
-// Opt-in: only advance images on workdays (weekends repeat Friday) starting at
-// WORKDAYS_ONLY_SINCE, replaying weekend images since WEEKEND_CATCHUP_FROM first.
+// Break rules live in the database (admin page). On the first start the former
+// env configuration is imported once: WORKDAYS_ONLY_SINCE / WEEKEND_CATCHUP_FROM
+// become a retroactive weekend rule, WORKDAY_PAUSES forward date ranges, and
+// URL_PRESETS (JSON [{label, query}], without token) the client URLs.
 const WORKDAYS_ONLY_SINCE = readOptionalDateEnv('WORKDAYS_ONLY_SINCE');
 const WEEKEND_CATCHUP_FROM = readOptionalDateEnv('WEEKEND_CATCHUP_FROM') || WORKDAYS_ONLY_SINCE;
-// Comma-separated YYYY-MM-DD..YYYY-MM-DD ranges treated like weekends (e.g. holidays).
 const WORKDAY_PAUSES = parsePauses(process.env.WORKDAY_PAUSES);
+const URL_PRESETS = JSON.parse(process.env.URL_PRESETS?.trim() || '[]');
+if (!Array.isArray(URL_PRESETS) || !URL_PRESETS.every((preset) => typeof preset?.label === 'string' && typeof preset?.query === 'string')) {
+  throw new Error('URL_PRESETS must be a JSON array of {label, query}');
+}
+
+const store = openStore(path.join(process.env.DATA_DIR || path.join(process.cwd(), 'data'), 'wallpapers.sqlite'));
+if (store.seedOnce({
+  rules: rulesFromLegacyConfig({ since: WORKDAYS_ONLY_SINCE, catchUpFrom: WEEKEND_CATCHUP_FROM, pauses: WORKDAY_PAUSES }),
+  presets: URL_PRESETS
+})) {
+  console.log(`Imported ${store.listRules().length} break rules and ${store.listPresets().length} URL presets`);
+}
 
 const PORT = process.env.PORT || 3000;
 
@@ -53,6 +71,29 @@ const DAILY_CACHE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const imageCacheByDate = new Map();
 const BERLIN_TIME_ZONE = 'Europe/Berlin';
 
+const auth = createAuth({
+  store,
+  issuer: process.env.OAUTH_URL,
+  clientId: process.env.OAUTH_CLIENT_ID,
+  clientSecret: process.env.OAUTH_CLIENT_SECRET,
+  baseUrl: process.env.APP_BASE_URL,
+  roleClient: process.env.ADMIN_ROLE_CLIENT || 'realm-management',
+  role: process.env.ADMIN_ROLE || 'manage-users'
+});
+if (!auth.configured) console.warn('Admin page disabled: OAUTH_URL, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and APP_BASE_URL are required');
+
+app.use('/admin', createAdminRouter({
+  auth,
+  store,
+  loadAssets: () => fetchAlbumAssets({ baseUrl: IMMICH_BASE_URL, apiKey: IMMICH_API_KEY, albumId: IMMICH_ALBUM_ID }),
+  fetchImpl: fetch,
+  immichBaseUrl: IMMICH_BASE_URL?.replace(/\/$/, ''),
+  immichApiKey: IMMICH_API_KEY,
+  baseUrl: (process.env.APP_BASE_URL || '').replace(/\/+$/, ''),
+  accessToken: process.env.APP_ACCESS_TOKEN,
+  // Today's cropped images may show another asset now
+  onRulesChanged: () => imageCacheByDate.clear()
+}));
 app.use(enforceToken);
 
 function validateAndParseDims(qw, qh) {
@@ -248,9 +289,7 @@ async function getSeededAssetIdFromAlbum(albumId, seedStr) {
     throw new Error('Album has no assets or response format unexpected');
   }
 
-  const chosen = WORKDAYS_ONLY_SINCE
-    ? selectWorkdayImageForDate(assets, seedStr, { since: WORKDAYS_ONLY_SINCE, catchUpFrom: WEEKEND_CATCHUP_FROM, pauses: WORKDAY_PAUSES })
-    : selectImageForDate(assets, seedStr);
+  const chosen = selectScheduledImage(assets, store.listRules(), seedStr);
   if (!chosen) {
     throw new Error(`Album has no assets available on ${seedStr}`);
   }
