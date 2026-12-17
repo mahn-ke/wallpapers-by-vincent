@@ -48,6 +48,7 @@ function serializeDays(days) {
 export function createAdminRouter({ auth, store, loadAssets, fetchImpl = fetch, immichBaseUrl, immichApiKey, baseUrl, accessToken, onRulesChanged = () => {}, now = () => new Date() }) {
   const router = express.Router();
   let albumCache = null;
+  let warnedMissingView = false;
 
   const assets = async () => {
     if (albumCache && albumCache.expiresAt > Date.now()) return albumCache.assets;
@@ -176,8 +177,16 @@ export function createAdminRouter({ auth, store, loadAssets, fetchImpl = fetch, 
     const size = IMAGE_SIZES.has(req.query.size) ? req.query.size : 'thumbnail';
     const asset = (await assets()).find((candidate) => candidate.id === req.params.id);
     if (!asset) return res.status(404).json({ error: 'Not in the album.' });
-    const target = `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}/thumbnail?size=${size}`;
-    const upstream = await fetchImpl(target, { headers: { 'x-api-key': immichApiKey } });
+    const assetUrl = `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}`;
+    const headers = { 'x-api-key': immichApiKey };
+    let upstream = await fetchImpl(`${assetUrl}/thumbnail?size=${size}`, { headers });
+    if (upstream.status === 403) {
+      // The API key lacks asset.view: slow, but the calendar still works
+      if (!warnedMissingView) console.warn('IMMICH_API_KEY lacks the asset.view permission; the admin calendar falls back to originals');
+      warnedMissingView = true;
+      await upstream.body?.cancel?.();
+      upstream = await fetchImpl(`${assetUrl}/original`, { headers });
+    }
     if (!upstream.ok || !upstream.body) {
       const error = new Error(`Immich answered ${upstream.status}`);
       error.status = 502;

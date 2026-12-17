@@ -65,13 +65,14 @@ const album = Array.from({ length: 12 }, (_, index) => ({
   id: `asset-${index}`, fileCreatedAt: '2026-01-01T00:00:00Z', originalMimeType: index === 0 ? 'image/heic' : 'image/jpeg'
 }));
 
-async function setup() {
+async function setup({ thumbnailStatus = 200 } = {}) {
   const keycloak = await fakeKeycloak();
   const store = openStore(':memory:');
   let base;
   const immichCalls = [];
   const fakeImmich = async (url) => {
     immichCalls.push(url);
+    if (url.includes('/thumbnail') && thumbnailStatus !== 200) return new Response('{"message":"Missing required permission: asset.view"}', { status: thumbnailStatus });
     return new Response('IMAGE', { headers: { 'content-type': 'image/jpeg', 'content-length': '5' } });
   };
   const app = express();
@@ -213,6 +214,18 @@ test('Immich thumbnails and previews are proxied for album assets only', async (
     'https://immich.test/api/assets/asset-1/thumbnail?size=thumbnail'
   ]);
   assert.equal((await fetch(`${env.base}/admin/api/assets/elsewhere/image`, { headers: { Cookie: cookie } })).status, 404);
+});
+
+test('without asset.view on the key the calendar falls back to the original', async (t) => {
+  const env = await setup({ thumbnailStatus: 403 });
+  t.after(env.close);
+  const { cookie } = await env.signIn(admin);
+  const response = await fetch(`${env.base}/admin/api/assets/asset-2/image?size=thumbnail`, { headers: { Cookie: cookie } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(env.immichCalls, [
+    'https://immich.test/api/assets/asset-2/thumbnail?size=thumbnail',
+    'https://immich.test/api/assets/asset-2/original'
+  ]);
 });
 
 test('sign-out ends the session', async (t) => {
