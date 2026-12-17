@@ -53,7 +53,7 @@ Minimum required permissions for the API key:
 - album:read – to list assets in the album
 - asset:read – to search album assets on Immich v3 and newer
 - asset:download – to fetch the image (original/thumbnail)
-- asset:view – for the admin calendar's thumbnails (without it the calendar falls back to the much larger originals)
+- asset:view – optional: lets the admin calendar use Immich's thumbnails. Without it the server shrinks each original once and caches the result in `DATA_DIR/thumbs` (filled in the background after start)
 
 Create a read-only key in Immich with these scopes.
 

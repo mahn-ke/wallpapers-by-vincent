@@ -6,7 +6,14 @@ import { createHash } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { openStore } from '../db.js';
 import { createAuth } from '../admin/auth.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
 import { berlinToday, createAdminRouter, ruleLocks } from '../admin/routes.js';
+import { createThumbnailCache } from '../admin/thumbnails.js';
+
+const ORIGINAL = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#468' } }).png().toBuffer();
 
 const listen = (handler) => new Promise((resolve) => {
   const server = http.createServer(handler).listen(0, '127.0.0.1', () => resolve(server));
@@ -66,6 +73,7 @@ const album = Array.from({ length: 12 }, (_, index) => ({
 }));
 
 async function setup({ thumbnailStatus = 200 } = {}) {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-thumbs-'));
   const keycloak = await fakeKeycloak();
   const store = openStore(':memory:');
   let base;
@@ -73,16 +81,20 @@ async function setup({ thumbnailStatus = 200 } = {}) {
   const fakeImmich = async (url) => {
     immichCalls.push(url);
     if (url.includes('/thumbnail') && thumbnailStatus !== 200) return new Response('{"message":"Missing required permission: asset.view"}', { status: thumbnailStatus });
-    return new Response('IMAGE', { headers: { 'content-type': 'image/jpeg', 'content-length': '5' } });
+    return new Response(ORIGINAL, { headers: { 'content-type': 'image/png' } });
   };
   const app = express();
   const server = await listen(app);
   base = urlOf(server);
   const auth = createAuth({ store, issuer: keycloak.issuer, clientId: 'client', clientSecret: 'secret', baseUrl: base, roleClient: 'realm-management', role: 'manage-users' });
   let changes = 0;
+  const warnings = [];
+  const thumbnails = createThumbnailCache({
+    dir: cacheDir, fetchImpl: fakeImmich, immichBaseUrl: 'https://immich.test', immichApiKey: 'key',
+    log: { warn: (message) => warnings.push(message), log: () => {} }
+  });
   app.use('/admin', createAdminRouter({
-    auth, store, loadAssets: async () => album, fetchImpl: fakeImmich, immichBaseUrl: 'https://immich.test',
-    immichApiKey: 'key', baseUrl: base, accessToken: 'tok', onRulesChanged: () => { changes += 1; }
+    auth, store, loadAssets: async () => album, thumbnails, baseUrl: base, accessToken: 'tok', onRulesChanged: () => { changes += 1; }
   }));
   app.get('/', (req, res) => res.status(req.query.token === 'tok' ? 200 : 403).end());
 
@@ -99,8 +111,8 @@ async function setup({ thumbnailStatus = 200 } = {}) {
     const session = callback.headers.getSetCookie().find((cookie) => cookie.startsWith('wp_admin='));
     return { callback, cookie: session ? session.split(';')[0] : null };
   };
-  const close = () => { server.close(); keycloak.server.close(); store.close(); };
-  return { base, store, signIn, close, immichCalls, changes: () => changes };
+  const close = () => { server.close(); keycloak.server.close(); store.close(); fs.rmSync(cacheDir, { recursive: true, force: true }); };
+  return { base, store, signIn, close, immichCalls, thumbnails, warnings, changes: () => changes };
 }
 
 test('only admins get a session; others see "not authorised"', async (t) => {
@@ -198,34 +210,46 @@ test('ruleLocks only allows changes from today on', () => {
   assert.equal(ruleLocks({ startDate: '2026-01-01', endDate: '2026-02-01', effectiveDate: '2026-01-01' }, today).endable, false);
 });
 
-test('Immich thumbnails and previews are proxied for album assets only', async (t) => {
+test('calendar images are small WebPs, made once per asset and size, for album assets only', async (t) => {
   const env = await setup();
   t.after(env.close);
   const { cookie } = await env.signIn(admin);
-  const ok = await fetch(`${env.base}/admin/api/assets/asset-3/image?size=thumbnail`, { headers: { Cookie: cookie } });
+  const get = (id, size) => fetch(`${env.base}/admin/api/assets/${id}/image${size ? `?size=${size}` : ''}`, { headers: { Cookie: cookie } });
+  const ok = await get('asset-3', 'thumbnail');
   assert.equal(ok.status, 200);
-  assert.equal(await ok.text(), 'IMAGE');
+  assert.equal(ok.headers.get('content-type'), 'image/webp');
   assert.match(ok.headers.get('cache-control'), /immutable/);
-  await fetch(`${env.base}/admin/api/assets/asset-0/image?size=preview`, { headers: { Cookie: cookie } });
-  await fetch(`${env.base}/admin/api/assets/asset-1/image?size=original`, { headers: { Cookie: cookie } });
+  const meta = await sharp(Buffer.from(await ok.arrayBuffer())).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ['webp', 480, 320]);
+  assert.equal((await sharp(Buffer.from(await (await get('asset-0', 'preview')).arrayBuffer())).metadata()).width, 1600);
+  await get('asset-1', 'original');
+  await Promise.all([get('asset-3', 'thumbnail'), get('asset-3')]);
   assert.deepEqual(env.immichCalls, [
     'https://immich.test/api/assets/asset-3/thumbnail?size=thumbnail',
     'https://immich.test/api/assets/asset-0/thumbnail?size=preview',
     'https://immich.test/api/assets/asset-1/thumbnail?size=thumbnail'
   ]);
-  assert.equal((await fetch(`${env.base}/admin/api/assets/elsewhere/image`, { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await get('elsewhere')).status, 404);
 });
 
-test('without asset.view on the key the calendar falls back to the original', async (t) => {
+test('without asset.view on the key, thumbnails are made from the original once', async (t) => {
   const env = await setup({ thumbnailStatus: 403 });
   t.after(env.close);
   const { cookie } = await env.signIn(admin);
   const response = await fetch(`${env.base}/admin/api/assets/asset-2/image?size=thumbnail`, { headers: { Cookie: cookie } });
   assert.equal(response.status, 200);
+  assert.equal((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).width, 480);
   assert.deepEqual(env.immichCalls, [
     'https://immich.test/api/assets/asset-2/thumbnail?size=thumbnail',
     'https://immich.test/api/assets/asset-2/original'
   ]);
+  // The denial is remembered: warm() goes straight to the originals
+  assert.deepEqual(await env.thumbnails.warm(album.map((asset) => asset.id)), { made: 11, failed: 0 });
+  assert.equal(env.immichCalls.filter((url) => url.includes('/thumbnail')).length, 1);
+  assert.equal(env.immichCalls.length, 13);
+  assert.equal(env.warnings.length, 1);
+  assert.deepEqual(await env.thumbnails.warm(album.map((asset) => asset.id)), { made: 0, failed: 0 });
+  assert.equal(env.immichCalls.length, 13);
 });
 
 test('sign-out ends the session', async (t) => {

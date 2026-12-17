@@ -3,16 +3,13 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Readable } from 'node:stream';
 import { normalizeRule, scheduleForRange, toDateString } from '../utils/schedule.js';
+import { THUMBNAIL_SIZES } from './thumbnails.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RANGE_DAYS = 62;
 const ALBUM_CACHE_MS = 60 * 1000;
-// Sizes Immich generates for every asset anyway: thumbnail (WebP, ~250 px)
-// for the calendar cells, preview (JPEG, ~1440 px) for a single day.
-const IMAGE_SIZES = new Set(['thumbnail', 'preview']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function berlinToday(now = new Date()) {
@@ -45,10 +42,9 @@ function serializeDays(days) {
   return days.map(({ asset, ...day }) => ({ ...day, assetId: asset?.id ?? asset?.assetId ?? null }));
 }
 
-export function createAdminRouter({ auth, store, loadAssets, fetchImpl = fetch, immichBaseUrl, immichApiKey, baseUrl, accessToken, onRulesChanged = () => {}, now = () => new Date() }) {
+export function createAdminRouter({ auth, store, loadAssets, thumbnails, baseUrl, accessToken, onRulesChanged = () => {}, now = () => new Date() }) {
   const router = express.Router();
   let albumCache = null;
-  let warnedMissingView = false;
 
   const assets = async () => {
     if (albumCache && albumCache.expiresAt > Date.now()) return albumCache.assets;
@@ -171,36 +167,13 @@ export function createAdminRouter({ auth, store, loadAssets, fetchImpl = fetch, 
     res.status(204).end();
   }));
 
-  // One of Immich's ready-made sizes, passed through unchanged; the calendar
-  // crops it with CSS. Originals are far too large for a month view.
+  // A small WebP of the asset (thumbnails.js); the calendar crops it with CSS.
   router.get('/api/assets/:id/image', handle(async (req, res) => {
-    const size = IMAGE_SIZES.has(req.query.size) ? req.query.size : 'thumbnail';
+    const size = THUMBNAIL_SIZES.includes(req.query.size) ? req.query.size : 'thumbnail';
     const asset = (await assets()).find((candidate) => candidate.id === req.params.id);
     if (!asset) return res.status(404).json({ error: 'Not in the album.' });
-    const assetUrl = `${immichBaseUrl}/api/assets/${encodeURIComponent(asset.id)}`;
-    const headers = { 'x-api-key': immichApiKey };
-    let upstream = await fetchImpl(`${assetUrl}/thumbnail?size=${size}`, { headers });
-    if (upstream.status === 403) {
-      // The API key lacks asset.view: slow, but the calendar still works
-      if (!warnedMissingView) console.warn('IMMICH_API_KEY lacks the asset.view permission; the admin calendar falls back to originals');
-      warnedMissingView = true;
-      await upstream.body?.cancel?.();
-      upstream = await fetchImpl(`${assetUrl}/original`, { headers });
-    }
-    if (!upstream.ok || !upstream.body) {
-      const error = new Error(`Immich answered ${upstream.status}`);
-      error.status = 502;
-      throw error;
-    }
-    res.set({
-      'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
-      'Cache-Control': 'private, max-age=31536000, immutable'
-    });
-    const length = upstream.headers.get('content-length');
-    if (length) res.set('Content-Length', length);
-    const body = typeof upstream.body.getReader === 'function' ? Readable.fromWeb(upstream.body) : upstream.body;
-    body.on('error', () => res.destroy());
-    body.pipe(res);
+    const image = await thumbnails.get(asset.id, size);
+    res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' }).send(image);
   }));
 
   return router;

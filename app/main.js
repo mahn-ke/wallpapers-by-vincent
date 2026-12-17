@@ -28,6 +28,7 @@ import { openStore } from './db.js';
 import { createAuth } from './admin/auth.js';
 import { createAdminRouter } from './admin/routes.js';
 import { fetchAlbumAssets } from './utils/immichAlbum.js';
+import { createThumbnailCache } from './admin/thumbnails.js';
 
 const IMMICH_API_KEY = process.env.IMMICH_API_KEY;
 const IMMICH_BASE_URL = process.env.IMMICH_BASE_URL;
@@ -54,7 +55,8 @@ if (!Array.isArray(URL_PRESETS) || !URL_PRESETS.every((preset) => typeof preset?
   throw new Error('URL_PRESETS must be a JSON array of {label, query}');
 }
 
-const store = openStore(path.join(process.env.DATA_DIR || path.join(process.cwd(), 'data'), 'wallpapers.sqlite'));
+const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+const store = openStore(path.join(DATA_DIR, 'wallpapers.sqlite'));
 if (store.seedOnce({
   rules: rulesFromLegacyConfig({ since: WORKDAYS_ONLY_SINCE, catchUpFrom: WEEKEND_CATCHUP_FROM, pauses: WORKDAY_PAUSES }),
   presets: URL_PRESETS
@@ -82,13 +84,25 @@ const auth = createAuth({
 });
 if (!auth.configured) console.warn('Admin page disabled: OAUTH_URL, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and APP_BASE_URL are required');
 
+const adminThumbnails = createThumbnailCache({
+  dir: path.join(DATA_DIR, 'thumbs'),
+  immichBaseUrl: IMMICH_BASE_URL?.replace(/\/$/, ''),
+  immichApiKey: IMMICH_API_KEY
+});
+// Shrinks every original once, so the calendar never waits for Immich
+if (auth.configured && IMMICH_API_KEY && IMMICH_ALBUM_ID) {
+  setTimeout(() => {
+    fetchAlbumAssets({ baseUrl: IMMICH_BASE_URL, apiKey: IMMICH_API_KEY, albumId: IMMICH_ALBUM_ID })
+      .then((assets) => adminThumbnails.warm(assets.map((asset) => asset.id)))
+      .catch((error) => console.warn(`Admin thumbnails not prepared: ${error.message}`));
+  }, 5000).unref();
+}
+
 app.use('/admin', createAdminRouter({
   auth,
   store,
   loadAssets: () => fetchAlbumAssets({ baseUrl: IMMICH_BASE_URL, apiKey: IMMICH_API_KEY, albumId: IMMICH_ALBUM_ID }),
-  fetchImpl: fetch,
-  immichBaseUrl: IMMICH_BASE_URL?.replace(/\/$/, ''),
-  immichApiKey: IMMICH_API_KEY,
+  thumbnails: adminThumbnails,
   baseUrl: (process.env.APP_BASE_URL || '').replace(/\/+$/, ''),
   accessToken: process.env.APP_ACCESS_TOKEN,
   // Today's cropped images may show another asset now
